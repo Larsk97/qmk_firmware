@@ -3,33 +3,35 @@
 #include "oneshot.h"
 #include "swapper.h"
 
+// --- Layer and keycode setup ----------------------------------------------
+
 
 enum layers {
-DEF,
-SYM,
-NAV,
-NUM,
-FKEYS
+    DEF,
+    SYM,
+    NAV,
+    NUM,
+    FKEYS
 };
 
 enum keycodes {
-// Custom oneshot mod implementation with no timers.
-OS_SHFT = SAFE_RANGE,
-OS_CTRL,
-OS_ALT,
-OS_CMD,
+    // Custom oneshot mod implementation with no timers.
+    OS_SHFT = SAFE_RANGE,
+    OS_CTRL,
+    OS_ALT,
+    OS_CMD,
 
-AE,      // æ
-OE,      // ø
-AA,      // å
+    AE,      // æ
+    OE,      // ø
+    AA,      // å
 
-SW_WIN,  // Switch to next window         (cmd-tab)
-SW_LANG, // Switch to next input language (ctl-spc)
+    SW_WIN,  // Switch to next window         (cmd-tab)
+    SW_LANG, // Switch to next input language (ctl-spc)
 };
 
+// Tap-dance slots used in this keymap.
 enum {
-    TD_NUMPAD_FKEYS = 0,
-    TD_NAV_NUM,
+    TD_NAV_NUM = 0,
     TD_SYM_FKEYS,
 };
 
@@ -42,76 +44,92 @@ enum combo_events {
 };
 
 
-// Define which keys trigger each combo
+// Define which keys trigger each combo (only ESC today, kept extensible).
 const uint16_t PROGMEM esc_combo[]  = {KC_W, KC_F, COMBO_END};
 // const uint16_t PROGMEM tab_combo[]  = {KC_R, KC_S, COMBO_END};
 // const uint16_t PROGMEM del_combo[]  = {KC_U, KC_Y, COMBO_END};
 // const uint16_t PROGMEM bspc_combo[] = {KC_E, KC_I, COMBO_END};
 // const uint16_t PROGMEM ent_combo[]  = {KC_COMM, KC_DOT, COMBO_END};
 
-// Keep track of what we did
-int td_layer_action = 0;
-int td_nav_num_action = 0;
-int td_sym_fkeys_action = 0;
+// --- Tap dance helpers ----------------------------------------------------
 
+#define TD_NO_LAYER 0xFF
 
-void dance_nav_num_finished(tap_dance_state_t *state, void *user_data) {
+typedef enum {
+    TD_LAYER_IDLE = 0,
+    TD_LAYER_HOLD,
+    TD_LAYER_DOUBLE_HOLD,
+} td_layer_mode_t;
+
+typedef struct {
+    uint8_t hold_layer;         // layer entered while the key is held
+    uint8_t double_hold_layer;  // layer entered when double-holding (optional)
+    td_layer_mode_t last_mode;  // tracks what to release in reset
+} td_layer_config_t;
+
+static td_layer_config_t td_nav_num_config = {
+    .hold_layer        = NAV,
+    .double_hold_layer = NUM,
+    .last_mode         = TD_LAYER_IDLE,
+};
+
+static td_layer_config_t td_sym_fkeys_config = {
+    .hold_layer        = SYM,
+    .double_hold_layer = FKEYS,
+    .last_mode         = TD_LAYER_IDLE,
+};
+
+static void layer_tap_dance_finished(tap_dance_state_t *state, void *user_data) {
+    td_layer_config_t *config = (td_layer_config_t *)user_data;
+
+    config->last_mode = TD_LAYER_IDLE;
+
     if (state->count == 1) {
         if (state->pressed) {
-            layer_on(NAV);       // single hold → NAV
-            td_nav_num_action = 1;
-        } else {
-            td_nav_num_action = 0; // single tap placeholder
+            layer_on(config->hold_layer);
+            config->last_mode = TD_LAYER_HOLD;
         }
-    } else if (state->count == 2) {
-        if (state->pressed) {
-            layer_on(NUM);       // double tap hold → NUM
-            td_nav_num_action = 2;
-        } else {
-            td_nav_num_action = 0; // double tap placeholder
+        // Single tap (no hold) intentionally left empty for future use.
+        return;
+    }
+
+    if (state->count >= 2) {
+        if (state->pressed && config->double_hold_layer != TD_NO_LAYER) {
+            layer_on(config->double_hold_layer);
+            config->last_mode = TD_LAYER_DOUBLE_HOLD;
         }
+        // Multi tap released can be extended later without touching this core.
     }
 }
 
-void dance_nav_num_reset(tap_dance_state_t *state, void *user_data) {
-    if (td_nav_num_action == 1) {
-        layer_off(NAV);
-    } else if (td_nav_num_action == 2) {
-        layer_off(NUM);
-    }
-    td_nav_num_action = 0;
-}
+static void layer_tap_dance_reset(tap_dance_state_t *state, void *user_data) {
+    td_layer_config_t *config = (td_layer_config_t *)user_data;
 
-void dance_sym_fkeys_finished(tap_dance_state_t *state, void *user_data) {
-    if (state->count == 1) {
-        if (state->pressed) {
-            layer_on(SYM);       // single hold → SYM
-            td_sym_fkeys_action = 1;
-        } else {
-            td_sym_fkeys_action = 0; // single tap placeholder
-        }
-    } else if (state->count == 2) {
-        if (state->pressed) {
-            layer_on(FKEYS);     // double tap hold → FKEYS
-            td_sym_fkeys_action = 2;
-        } else {
-            td_sym_fkeys_action = 0; // double tap placeholder
-        }
+    switch (config->last_mode) {
+        case TD_LAYER_HOLD:
+            layer_off(config->hold_layer);
+            break;
+        case TD_LAYER_DOUBLE_HOLD:
+            if (config->double_hold_layer != TD_NO_LAYER) {
+                layer_off(config->double_hold_layer);
+            }
+            break;
+        default:
+            break;
     }
-}
 
-void dance_sym_fkeys_reset(tap_dance_state_t *state, void *user_data) {
-    if (td_sym_fkeys_action == 1) {
-        layer_off(SYM);
-    } else if (td_sym_fkeys_action == 2) {
-        layer_off(FKEYS);
-    }
-    td_sym_fkeys_action = 0;
+    config->last_mode = TD_LAYER_IDLE;
 }
 
 tap_dance_action_t tap_dance_actions[] = {
-    [TD_NAV_NUM]      = ACTION_TAP_DANCE_FN_ADVANCED(NULL, dance_nav_num_finished, dance_nav_num_reset),
-    [TD_SYM_FKEYS]    = ACTION_TAP_DANCE_FN_ADVANCED(NULL, dance_sym_fkeys_finished, dance_sym_fkeys_reset),
+    [TD_NAV_NUM] = {
+        .fn = {NULL, layer_tap_dance_finished, layer_tap_dance_reset, NULL},
+        .user_data = &td_nav_num_config,
+    },
+    [TD_SYM_FKEYS] = {
+        .fn = {NULL, layer_tap_dance_finished, layer_tap_dance_reset, NULL},
+        .user_data = &td_sym_fkeys_config,
+    },
 };
 
 combo_t key_combos[] = {
@@ -126,6 +144,7 @@ combo_t key_combos[] = {
 
 
 const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
+// Base layer.
 [DEF] = LAYOUT_callum(
     KC_Q,    KC_W,    KC_F,    KC_P,    KC_B,    KC_J,    KC_L,    KC_U,    KC_Y,    KC_QUOT,
     KC_A,    KC_R,    KC_S,    KC_T,    KC_G,    KC_M,    KC_N,    KC_E,    KC_I,    KC_O,
@@ -134,6 +153,7 @@ const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
 ),
 
 
+// Symbol & modifiers layer.
 [SYM] = LAYOUT_callum(
     KC_EXLM,  KC_AT, KC_HASH, KC_DLR, KC_PERC,   KC_ASTR,  KC_LPRN, KC_RPRN, KC_MINS,  KC_EQL,
     OS_SHFT, OS_CTRL, OS_ALT, OS_CMD, KC_GRV,    KC_AMPR,  KC_LBRC, KC_RBRC, KC_UNDS,  KC_PLUS,
@@ -141,6 +161,7 @@ const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
                                 _______, _______, _______, _______
 ),
 
+// Navigation & media layer.
 [NAV] = LAYOUT_callum(
     KC_TAB,  SW_WIN,  TAB_L,   TAB_R,   KC_VOLU, QK_BOOT,   HOME,    KC_UP,   END,     KC_DEL,
     OS_SHFT, OS_CTRL, OS_ALT,  OS_CMD,  KC_VOLD, KC_CAPS, KC_LEFT, KC_DOWN, KC_RGHT, KC_BSPC,
@@ -148,6 +169,7 @@ const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
                                 _______, _______, _______, _______
 ),
 
+// Numpad layer.
 [NUM] = LAYOUT_callum(
     XXXXXXX, XXXXXXX, XXXXXXX, XXXXXXX, XXXXXXX,  XXXXXXX, KC_7,    KC_8,    KC_9,    XXXXXXX,
     OS_SHFT, OS_CTRL, OS_ALT,  OS_CMD,  XXXXXXX,  XXXXXXX, KC_4,    KC_5,    KC_6,    XXXXXXX,
@@ -155,6 +177,7 @@ const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
                                 _______, _______, _______, KC_0
 ),
 
+// Function row layer.
 [FKEYS] = LAYOUT_callum(
     XXXXXXX, XXXXXXX, XXXXXXX, XXXXXXX, XXXXXXX,  XXXXXXX, KC_F7,   KC_F8,   KC_F9,   KC_F10,
     OS_SHFT, OS_CTRL, OS_ALT,  OS_CMD,  XXXXXXX,  XXXXXXX, KC_F4,   KC_F5,   KC_F6,   KC_F11,
@@ -164,6 +187,7 @@ const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
 
 };
 
+// Treat tap-dance layer keys like momentary layer mods for oneshot handling.
 bool is_oneshot_cancel_key(uint16_t keycode) {
 switch (keycode) {
 case TD(TD_SYM_FKEYS):
@@ -188,14 +212,15 @@ default:
 }
 }
 
-bool sw_win_active = false;
-bool sw_lang_active = false;
+static bool sw_win_active = false;
+static bool sw_lang_active = false;
 
-oneshot_state os_shft_state = os_up_unqueued;
-oneshot_state os_ctrl_state = os_up_unqueued;
-oneshot_state os_alt_state = os_up_unqueued;
-oneshot_state os_cmd_state = os_up_unqueued;
+static oneshot_state os_shft_state = os_up_unqueued;
+static oneshot_state os_ctrl_state = os_up_unqueued;
+static oneshot_state os_alt_state = os_up_unqueued;
+static oneshot_state os_cmd_state = os_up_unqueued;
 
+// Map custom keycodes, then feed swaps and oneshots before QMK handles the rest.
 bool process_record_user(uint16_t keycode, keyrecord_t *record) {
     if (record->event.pressed) {
         switch (keycode) {
@@ -211,31 +236,15 @@ bool process_record_user(uint16_t keycode, keyrecord_t *record) {
         }
     }
 
-    update_swapper(
-        &sw_win_active, KC_LGUI, KC_TAB, SW_WIN,
-        keycode, record
-    );
-    update_swapper(
-        &sw_lang_active, KC_LCTL, KC_SPC, SW_LANG,
-        keycode, record
-    );
+    // Update window/input swappers before falling through to QMK defaults.
+    update_swapper(&sw_win_active, KC_LGUI, KC_TAB, SW_WIN, keycode, record);
+    update_swapper(&sw_lang_active, KC_LCTL, KC_SPC, SW_LANG, keycode, record);
 
-    update_oneshot(
-        &os_shft_state, KC_LSFT, OS_SHFT,
-        keycode, record
-    );
-    update_oneshot(
-        &os_ctrl_state, KC_LCTL, OS_CTRL,
-        keycode, record
-    );
-    update_oneshot(
-        &os_alt_state, KC_LALT, OS_ALT,
-        keycode, record
-    );
-    update_oneshot(
-        &os_cmd_state, KC_LCMD, OS_CMD,
-        keycode, record
-    );
+    // Keep the custom oneshot modifiers in sync with real modifiers.
+    update_oneshot(&os_shft_state, KC_LSFT, OS_SHFT, keycode, record);
+    update_oneshot(&os_ctrl_state, KC_LCTL, OS_CTRL, keycode, record);
+    update_oneshot(&os_alt_state, KC_LALT, OS_ALT, keycode, record);
+    update_oneshot(&os_cmd_state, KC_LCMD, OS_CMD, keycode, record);
 
     return true;
 }
